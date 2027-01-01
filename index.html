@@ -543,6 +543,11 @@ dialog{max-height:90svh;overscroll-behavior:contain}
  .advancedTabs span{font-size:.77rem}
  .wordGrid.longList{max-height:max(310px,calc(100svh - 522px))}
 }
+#voiceNext{display:flex;gap:10px;align-items:center;justify-content:center;margin:8px auto 0;color:#215854;font-size:.96rem;font-weight:650;flex-wrap:wrap}
+#voiceNext[hidden]{display:none}
+#voiceNext button{background:#e1f5f0;color:#065f52;min-height:44px;padding:8px 16px;border-radius:13px}
+#voiceNext button:hover{background:#d1eee8}
+.spellBox .voiceMain.waiting{background:#395573;border-color:#304a64;box-shadow:0 4px 0 #263e56}
 </style>
 </head>
 <body>
@@ -863,7 +868,7 @@ function mark(kind){
   $('next')?.focus({preventScroll:true});
   $('status').textContent=(ok?'Correct. ':'The spelling is ')+bank[id][0]+'. '+definitions[id]
 }
-function advance(){
+function advance(handsFree=false){
   const r=p.round;
   if(r.finished||!currentAnswer(r))return;
   if(retrying(r))r.retryResult=null;
@@ -874,13 +879,13 @@ function advance(){
     p.history=p.history.slice(0,10)
   }
   r.hint=false;r.flash=false;r.draft='';r.showMeaning=false;
-  persist();render();promptWord()
+  persist();render();promptWord(handsFree)
 }
-function promptWord(){
+function promptWord(handsFree=false){
   const r=p.round;
   if(tab!=='practice'||r.finished||r.parent||currentAnswer(r))return;
   focusAnswer('answer');
-  if(p.auto)play('word')
+  if(handsFree||p.auto)play('word',null,null,handsFree)
 }
 function nextText(r){
   if(!retrying(r)&&r.at<r.ids.length-1)return 'Next word';
@@ -947,13 +952,14 @@ function parseSpelling(transcript){
 function heardPiece(result){
   // The engine may put an edit in the same segment as the letters around it.
   // Try its alternatives in rank order without looking at the target word.
-  const stop=/(^|[\s,])(done|stop|finished|stop listening)$/i;
+  const stop=/(^|[\s,.:;!?–—-])(done|stop|finished|stop listening)$/i;
   const edits=/\b(undo|backspace|delete(?: last letter)?|erase(?: last letter)?|clear(?: all)?|start over)\b/i;
   for(let i=0;i<result.length;i++){
     const phrase=result[i].transcript.trim().replace(/[.!?,;]+$/,'').trim();
-    const done=stop.test(phrase),steps=[];
+    const cmd=/\bas in\s+(done|stop|finished)$/i.test(phrase)?null:phrase.match(stop);
+    const done=!!cmd,steps=[];
     let valid=true,edit=false;
-    for(const [j,part] of phrase.replace(stop,'').split(edits).entries()){
+    for(const [j,part] of (cmd?phrase.slice(0,cmd.index):phrase).split(edits).entries()){
       if(j%2){
         steps.push({edit:/^(clear|start)/i.test(part)?'clear':'undo'});edit=true
       }else if(part.replace(/[\s,.!?:;]+/g,'')){
@@ -962,26 +968,27 @@ function heardPiece(result){
         steps.push({add})
       }
     }
-    if(valid&&(steps.length||done))return {steps,edit,done}
+    if(valid&&(steps.length||done))return {steps,edit,done,submit:done&&cmd[2].toLowerCase()==='done'}
   }
   return null
 }
 
-// Speech stays off until the player presses the microphone for this word.
+// Only a tap starts the first mic. A final spoken "done" can carry the session to the next word.
+// Never persist listening permission or a pending microphone start across page loads.
 let mic=null;
 const speakingPlayers=new Set();
 const recognitionAPI=()=>window.SpeechRecognition||window.webkitSpeechRecognition;
-const micLabel='Speak letters',micIntro='Say one letter at a time, like “C, A, T”.';
+const micLabel='Speak letters',micIntro='Say “done” to check. Get it right and I’ll read the next word, then listen.';
 const micPrivacy='Your browser may process speech online.';
 const noRecognition='Voice input is unavailable here. Tap iPad Dictation, or try Safari with Siri enabled.';
-const micTips='Say “undo”, “clear”, “space” or “hyphen”. Say “done” to stop, then tap Check.';
+const micTips='Say “done” to check, “undo” to remove a letter, or “stop” to pause.';
 const spellField=()=>tab==='practice'?'answer':tab==='study'?'studyAnswer':null;
 function panelHead(title){
  return '<div class="row"><h2 id="dialogTitle">'+title+'</h2><button class="square" type="button" data-do="close" aria-label="Close">'+icon('close')+'</button></div>'
 }
 function padHelp(){
  stopVoice();
- dialog.innerHTML=panelHead('How to spell aloud')+'<div class="padHelp"><ol><li>Tap <strong>Play word</strong> and listen.</li><li>Tap <strong>Speak letters</strong> and allow the microphone. Wait for “Listening…” and spell one letter at a time. Try “C, A, T”.</li><li>Say <strong>done</strong> or tap Stop. Check each letter. Use Undo to remove one and tap Speak letters to add more.</li><li>Tap <strong>Check</strong> to score your answer.</li></ol><p>For a tricky letter, say “B as in ball”. Say “double L” for LL, “space” for a gap or “hyphen” for a dash.</p><p><strong>Mic unavailable?</strong> Open this link in Safari with Siri enabled, or tap iPad Dictation to use the keyboard microphone.</p><p class="extra">Speech may be processed online by your browser or device. Spelling Grove does not record audio. Scores and nicknames stay on this device.</p></div>'+act('close','Got it','btn teal fill');
+ dialog.innerHTML=panelHead('How to spell aloud')+'<div class="padHelp"><ol><li>Tap <strong>Play word</strong> and listen.</li><li>Tap <strong>Speak letters</strong> and allow the microphone. Wait for “Listening…” and spell one letter at a time. Try “C, A, T”.</li><li>Say <strong>done</strong> to check. If you get it right, wait for the next word and “Listening…” before spelling again.</li><li>If you miss, read the spelling. Tap <strong>Next &amp; listen</strong> to continue. Missed words come back at the end of Practice.</li></ol><p>Say <strong>stop</strong> or tap <strong>Stop</strong> to keep your letters without checking. Tap <strong>Pause</strong> between words to take a break. Use <strong>Speak letters</strong> to restart if your browser pauses the mic.</p><p>To spell by hand, type your answer and tap <strong>Check</strong>.</p><p>For a tricky letter, say “B as in ball”. Say “double L” for LL, “space” for a gap or “hyphen” for a dash.</p><p><strong>Mic unavailable?</strong> Open this link in Safari with Siri enabled, or tap iPad Dictation to use the keyboard microphone.</p><p class="extra">Speech may be processed online by your browser or device. Spelling Grove does not record audio. Scores and nicknames stay on this device.</p></div>'+act('close','Got it','btn teal fill');
  dialog.showModal()
 }
 function nickname(){
@@ -1037,8 +1044,9 @@ function answerBox(study,draft){
 function voiceDisplay(message,showEdits=false,help=''){
   const btn=$('speakLetters');
   if(!btn)return;
-  const active=!!mic,busy=!!mic?.stopping;
-  btn.innerHTML=icon(active?'micstop':'microphone')+(busy?'Finishing…':active?'Stop':micLabel);
+  const active=!!mic,busy=!!mic?.stopping,waiting=follow?.phase==='reading';
+  btn.classList[waiting?'add':'remove']('waiting');
+  btn.innerHTML=icon(active||waiting?'micstop':'microphone')+(waiting?'Pause':busy?'Finishing…':active?'Stop':micLabel);
   btn.disabled=busy||!recognitionAPI();
   btn.setAttribute('aria-pressed',String(active));
   $('spellBox').classList[active?'add':'remove']('hot');
@@ -1067,7 +1075,7 @@ function ownsMic(m){
       p.round===m.owner&&currentId(p.round)===m.id&&!currentAnswer(p.round))
 }
 function releaseMic(m,abort){
-  mic=null;clearTimeout(m.timer);m.field.required=true;
+  mic=null;clearTimeout(m.timer);clearTimeout(m.boot);clearTimeout(m.flush);m.field.required=true;
   if(abort)try{m.engine.abort()}catch(e){}
 }
 function cancelMic(keepInput=false){
@@ -1090,14 +1098,15 @@ function micEnd(m,problem='',abort=false){
   const show=!!value.length;
   voiceDisplay(review||(show?'Mic off. Check your letters.':'Tap Speak letters to try again.'),show,
     show?'Tap Speak letters to add more, or tap Check when ready.':'');
-  if(m.submit&&!review&&value.trim()){
-    if(m.screen==='study')checkStudy();else mark('typed')
+  if(m.submit&&!review&&value.trim()&&!document.hidden&&!dialog.open){
+    if(m.screen==='study')checkStudy();else mark('typed');
+    if(m.handsFree)afterSpokenAnswer(m)
   }
 }
 function finishMic(submit=false){
   const m=mic;if(!m||m.stopping)return;
   m.stopping=true;m.submit=submit;m.checkedValue=m.field.value;
-  clearTimeout(m.timer);
+  clearTimeout(m.timer);clearTimeout(m.flush);
   voiceDisplay('Finishing…',true);
   m.timer=setTimeout(()=>micEnd(m,'Check your letters before submitting.',true),2300);
   try{m.engine.stop()}catch(e){micEnd(m,'Check your letters before submitting.',true)}
@@ -1111,7 +1120,8 @@ function applyPiece(value,piece){
 function receiveLetters(m,event){
   if(!ownsMic(m))return;
   const results=event.results;
-  let preview=m.saved,partial=false,done=false,unknown=false;
+  let preview=m.saved,partial=false,command=null,unknown=false;
+  clearTimeout(m.flush);
   // Result lists are cumulative. Commit each final segment exactly once.
   for(let i=m.next;i<results.length;i++){
     const result=results[i],piece=heardPiece(result);
@@ -1121,7 +1131,7 @@ function receiveLetters(m,event){
       preview=applyPiece(m.saved,piece);
       if(piece.edit)m.warning='';
       if(preview!==m.saved){m.saved=preview;saveSpelling(m.field,preview)}
-      if(piece.done){done=true;break}
+      if(piece.done){command=piece;break}
     }else if(piece&&!piece.edit){
       preview=applyPiece(preview,piece);partial=true
     }
@@ -1130,12 +1140,28 @@ function receiveLetters(m,event){
   m.partial=partial;
   m.field.value=preview;
   m.field.classList[partial?'add':'remove']('pending');
-  if(done){micEnd(m,'',true);return}
+  if(command){
+    // A late final after a tap on Stop, Check or a timeout cannot opt into hands-free mode.
+    if(command.submit&&!m.stopping&&!partial&&!m.warning&&/[a-z]/i.test(norm(m.saved))){
+      m.handsFree=true;m.submit=true;m.checkedValue=m.saved
+    }
+    micEnd(m,'',true);return
+  }
+  // Some recognizers wait for silence before finalizing. Ask for the final result
+  // when “done” has held steady. An interim transcript alone is never submitted.
+  if(partial&&!m.stopping&&!m.flushing&&heardPiece(results[results.length-1])?.submit){
+    m.flush=setTimeout(()=>{
+      if(!ownsMic(m)||m.stopping)return;
+      m.flushing=true;clearTimeout(m.timer);
+      m.timer=setTimeout(()=>micEnd(m,'Check your letters before submitting.',true),3000);
+      try{m.engine.stop()}catch(e){micEnd(m,'Tap Speak letters to continue.',true)}
+    },850)
+  }
   const display=Array.from(preview.slice(-7),c=>c===' '?'␣':c.toUpperCase()).join(' ');
   if(!m.stopping)voiceDisplay(unknown?m.warning:display?'Heard '+display:'Listening…',true,micTips);
   if(m.stopping)m.field.scrollLeft=m.field.scrollWidth
 }
-function startMic(){
+function startMic(resuming=false){
   const target=spellField(),field=target&&$(target),Ctor=recognitionAPI();
   if(!Ctor||!field||field.disabled||dialog.open||document.hidden||mic)return;
   if(tab==='study'?!p.study?.hidden:p.round.parent||p.round.finished||currentAnswer(p.round))return;
@@ -1153,7 +1179,7 @@ function startMic(){
   voiceDisplay('Starting microphone…',true,'Allow microphone access if asked.');
   engine.onstart=()=>{
     if(!ownsMic(m)||m.stopping)return;
-    m.started=true;
+    clearTimeout(m.boot);m.started=true;
     voiceDisplay('Listening…',true,micTips)
   };
   engine.onresult=event=>receiveLetters(m,event);
@@ -1165,7 +1191,7 @@ function startMic(){
   engine.onerror=e=>{
     if(!ownsMic(m))return;
     const message={
-      'not-allowed':'Mic blocked. Allow it in Safari’s Website Settings or tap iPad Dictation.',
+      'not-allowed':resuming?'Tap Speak letters to resume. Allow the microphone if asked.':'Mic blocked. Allow it in Safari’s Website Settings or tap iPad Dictation.',
       'service-not-allowed':'Voice input is blocked. Try iPad Dictation.',
       'audio-capture':'No microphone found. Check your mic and try again.',
       'no-speech':'I didn’t hear any letters. Tap Speak letters to try again.',
@@ -1176,9 +1202,13 @@ function startMic(){
   };
   engine.onend=()=>micEnd(m);
   m.timer=setTimeout(()=>{if(ownsMic(m))finishMic()},45000);
-  try{engine.start()}catch(e){micEnd(m,'Couldn’t start the mic. Check browser permissions and try again.',true)}
+  if(resuming)m.boot=setTimeout(()=>{
+    if(ownsMic(m)&&!m.started)micEnd(m,'Mic paused. Tap Speak letters to resume.',true)
+  },4800);
+  try{engine.start()}catch(e){micEnd(m,resuming?'Mic paused. Tap Speak letters to resume.':'Couldn’t start the mic. Check browser permissions and try again.',true)}
 }
 function micAction(action){
+  if(follow){stopVoice();if(action==='toggle')return}
   if(action==='toggle'){if(mic)finishMic();else startMic();return}
   const target=spellField(),field=target&&$(target);
   if(!field||field.disabled||!['undo','clear'].includes(action))return;
@@ -1191,10 +1221,63 @@ function micAction(action){
 function focusAnswer(id){
   if(!speakingPlayers.has(player)&&!window.matchMedia?.('(pointer: coarse)').matches)$(id)?.focus({preventScroll:true})
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelMic()});
-window.addEventListener('blur',()=>{if(mic?.started)cancelMic()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopVoice()});
+window.addEventListener('blur',()=>{if(follow||mic?.started)stopVoice()});
 
+// A turn is valid only for the exact profile, card, answer and screen that scheduled it.
+// render(), navigation, replay, typing and backgrounding all cancel pending transitions.
+let follow=null;
+const voiceNextPanel='<div id="voiceNext" hidden><span id="voiceNextText" role="status"></span><button type="button" data-do="pause-voice">Pause</button></div>';
+function beginFollow(phase){
+  const study=tab==='study',owner=study?p.study:p.round;
+  return follow={phase,profile:p,screen:tab,owner,at:owner.at,token:serial,
+    id:study?studyId():currentId(owner),answer:study?owner.result:currentAnswer(owner)}
+}
+function isCurrentTurn(t){
+  if(follow!==t||serial!==t.token||document.hidden||dialog.open||p!==t.profile||tab!==t.screen)return false;
+  const study=tab==='study',owner=study?p.study:p.round;
+  if(owner!==t.owner||owner.at!==t.at)return false;
+  return study?studyId()===t.id&&owner.result===t.answer&&owner.hidden===(t.phase==='reading'):
+    !owner.finished&&!owner.parent&&currentId(owner)===t.id&&currentAnswer(owner)===t.answer
+}
+function cancelFollow(){
+  const t=follow;if(!t)return;
+  follow=null;clearTimeout(t.timer);
+  if(t.phase==='reading'){
+    if(tab===t.screen&&p===t.profile&&$(spellField()))voiceDisplay('Mic paused. Tap Speak letters to resume.')
+  }else{
+    if($('voiceNext'))$('voiceNext').hidden=true;
+    if(t.next)t.next.textContent=t.oldLabel
+  }
+}
+function afterSpokenAnswer(m){
+  if(tab!==m.screen||m.profile!==p||dialog.open||document.hidden)return;
+  const study=tab==='study',owner=study?p.study:p.round;
+  if(owner!==m.owner)return;
+  const result=study?owner.result:currentAnswer(owner);
+  if(study?(result!==true||owner.at+1>=owner.ids.length):(!result||result.id!==m.id))return;
+  const missed=!study&&wasMiss(result);
+  const t=beginFollow(missed?'review':'feedback');
+  if(missed){
+    // Let the player read the correct spelling. Next resumes speech after the review.
+    t.next=$('next');
+    if(t.next){t.oldLabel=t.next.textContent;t.next.textContent=(retrying(owner)&&owner.pending[0]===m.id?'Retry':'Next')+' & listen'}
+    return
+  }
+  const last=!study&&!owner.pending.length&&owner.at>=owner.ids.length-1;
+  if($('voiceNext')){
+    $('voiceNextText').textContent=last?'Opening your results…':'Next word, then I’ll listen.';
+    $('voiceNext').hidden=false
+  }
+  t.timer=setTimeout(()=>{
+    if(!isCurrentTurn(t))return;
+    if(!study){advance(true);return}
+    clearCard(owner);owner.at++;owner.hidden=true;
+    persist();render();play('word',studyId(),null,true)
+  },1550)
+}
 function stopVoice(){
+  cancelFollow();
   cancelMic();
   serial++;clearTimeout(voiceTimer);
   if(voice){voice.onend=voice.onerror=null;try{speechSynthesis.cancel()}catch(e){}voice=null}
@@ -1210,12 +1293,14 @@ function noVoice(){
 }
 const spoken={'lead':'leed','wind':'wind','Gloucester':'Gloster','sharpei':'shar pay'};
 const spelled=w=>Array.from(w.toLowerCase(),c=>({' ':'space','-':'hyphen','ñ':'en yay','é':'e with an acute accent','a':'ay','i':'eye','u':'you','y':'why'}[c]||c.toUpperCase())).join(', ');
-function play(how,id,el){
+function play(how,id,el,handsFree=false){
   stopVoice();const token=serial;
   if(id==null)id=currentId(p.round);
   if(!bank[id])return;
   if($('audioError'))$('audioError').hidden=true;
   if(!('speechSynthesis' in window)||!window.SpeechSynthesisUtterance){noVoice();return}
+  const turn=handsFree?beginFollow('reading'):null;
+  if(turn)voiceDisplay('Listen to the word. The mic will start next.',true);
   try{
     const syn=window.speechSynthesis;
     const utter=new SpeechSynthesisUtterance(how==='definition'?definitions[id]:how==='spell'?spelled(bank[id][0]):how==='sentence'?bank[id][2]:(spoken[bank[id][0]]||bank[id][0]));
@@ -1224,10 +1309,31 @@ function play(how,id,el){
     const pref=voices.find(v=>v.localService&&/Samantha|Ava|Zoe|Aria|Jenny|Allison/i.test(v.name))||voices.find(v=>v.localService&&v.default)||voices.find(v=>/Google US English|Microsoft (David|Zira|Mark|Aria|Jenny)|Samantha|Eddy|Allison|Ava/i.test(v.name))||voices.find(v=>v.default);
     if(pref)utter.voice=pref;
     utter.rate=how==='slow'?0.63:how==='spell'?0.75:(how==='sentence'||how==='definition')?0.93:0.88;
-    const end=bad=>{if(serial!==token)return;clearTimeout(voiceTimer);voice=null;app.classList.remove('playing');el?.classList.remove('talking');if(bad)noVoice()};
-    utter.onend=()=>end(false);
-    utter.onerror=e=>end(!['interrupted','canceled'].includes(e.error));
-    utter.onstart=()=>{if(token===serial)clearTimeout(voiceTimer)};
+    const end=error=>{
+      if(serial!==token||voice!==utter)return;
+      clearTimeout(voiceTimer);voice=null;app.classList.remove('playing');el?.classList.remove('talking');
+      if(error){
+        cancelFollow();
+        if(!['interrupted','canceled'].includes(error))noVoice()
+      }else if(turn&&isCurrentTurn(turn)){
+        voiceDisplay('Get ready to spell…',true);
+        // Do not open the mic until the speaker has stopped, including the end of the sound.
+        turn.timer=setTimeout(()=>{
+          if(!isCurrentTurn(turn))return;
+          const field=$(spellField());
+          if(!field||field.disabled||field.value||mic||voice){cancelFollow();return}
+          follow=null;
+          startMic(true)
+        },320)
+      }
+    };
+    utter.onend=()=>end(null);
+    utter.onerror=e=>end(e?.error||'failed');
+    utter.onstart=()=>{
+      if(token!==serial||voice!==utter)return;
+      clearTimeout(voiceTimer);
+      if(turn)voiceTimer=setTimeout(()=>{if(voice===utter){stopVoice();noVoice()}},12000)
+    };
     app.classList.add('playing');el=el||$('playword');el?.classList.add('talking');
     voiceTimer=setTimeout(()=>{if(serial===token){stopVoice();noVoice()}},5500);
     if(syn.paused)syn.resume();
@@ -1317,7 +1423,7 @@ function studyPanel(){
     '<div class="tryline">'+studyAudio('spell','Spell it','hear')+act('study-hide',s.result!==null?'Try again':'Hide &amp; try','btn teal',s.result!==null?'retry':'practice')+'</div>';
   const nav=n>1?'<div class="row studyNav">'+act('study-prev','Previous','link')+act('study-shuffle','Shuffle','link','shuffle')+act('study-next','Next word','link')+'</div>':'';
   app.innerHTML='<section class="card learn"><div class="row studyTop"><div><h1>'+esc(names[player])+'’s missed words</h1><p class="tiny">'+n+' of '+total+' selected · No scores</p></div>'+act('study-pick','Choose words','menu','tune')+'</div>'+
-    '<div class="flashFace '+(s.result===true?'win':s.result===false?'try':'')+'"><div class="cardNumber">Card '+(s.at+1)+' of '+n+'</div>'+face+'</div>'+audio+test+nav+'</section>'
+    '<div class="flashFace '+(s.result===true?'win':s.result===false?'try':'')+'"><div class="cardNumber">Card '+(s.at+1)+' of '+n+'</div>'+face+'</div>'+audio+test+voiceNextPanel+nav+'</section>'
 }
 function studyAction(action){
   const s=p.study,id=studyId();
@@ -1389,7 +1495,7 @@ function render(){
     const ok=entry.flag==='right', helped=entry.flag==='helped';
     const altText=alt?'<div>Also accepted <b>'+esc(alt)+'</b></div>':'';
     const inputText=entry.typed&&(!ok||entry.typed.toLowerCase()!==word.toLowerCase())?'<div class="sub">Your spelling was <b>'+esc(entry.typed)+'</b></div>':'';
-    content=bee(ok||helped)+'<div class="scorebox '+(ok?'':helped?'assist':'incorrect')+'"><h2>'+(ok?'You got it!':helped?'Right with a hint!':entry.kind==='skip'?'Saved for review':retrying(r)?'Keep practicing!':'Try this one again at the end')+'</h2><div class="correctword">'+esc(word)+'</div>'+altText+inputText+meaning(id)+'<p class="sub">'+esc(sentence)+'</p></div><div class="reviewanswers">'+act('word','Replay','lightbtn','hear')+act('spell','Spell it','lightbtn')+'<button id="next" class="btn teal" data-do="next">'+nextText(r)+'</button></div>'+warn()+(wasMiss(entry)?'<button type="button" class="link studyThis" data-study="'+id+'">'+icon('study')+'Study this word</button>':'')
+    content=bee(ok||helped)+'<div class="scorebox '+(ok?'':helped?'assist':'incorrect')+'"><h2>'+(ok?'You got it!':helped?'Right with a hint!':entry.kind==='skip'?'Saved for review':retrying(r)?'Keep practicing!':'Try this one again at the end')+'</h2><div class="correctword">'+esc(word)+'</div>'+altText+inputText+meaning(id)+'<p class="sub">'+esc(sentence)+'</p></div><div class="reviewanswers">'+act('word','Replay','lightbtn','hear')+act('spell','Spell it','lightbtn')+'<button id="next" class="btn teal" data-do="next">'+nextText(r)+'</button></div>'+warn()+voiceNextPanel+(wasMiss(entry)?'<button type="button" class="link studyThis" data-study="'+id+'">'+icon('study')+'Study this word</button>':'')
   }else if(r.parent){
     content='<h1 class="headline">Parent quiz</h1><p class="sub">Keep the screen facing you. Read the word to '+esc(names[player])+'.</p><div class="scorebox"><div class="correctword">'+esc(word)+'</div>'+(alt?'<div>Also accepted <b>'+esc(alt)+'</b></div>':'')+meaning(id)+'<p class="sub">'+esc(sentence)+'</p></div>'+listen()+'<div class="reviewanswers">'+act('no','Needs practice','lightbtn','retry')+act('yes','Correct','btn teal','check')+(retrying(r)?act('skip','Save for later','link'):'')+'</div>'
   }else{
@@ -1526,6 +1632,7 @@ function changePlayer(i){
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b||b.disabled)return;
+  if(b.dataset.do==='pause-voice'){stopVoice();return}
   if(b.dataset.do==='pad-help'){padHelp();return}
   if(b.dataset.do==='ipad-dictate'){dictatePanel();return}
   if(b.dataset.do==='nickname'){nickname();return}
@@ -1566,7 +1673,7 @@ document.addEventListener('click',e=>{
     case 'hint':r.hint=true;persist();render();focusAnswer('answer');break;
     case 'flash':flash();break;
     case 'skip':case 'yes':case 'no':mark(b.dataset.do);break;
-    case 'next':advance();break;
+    case 'next':advance(!!follow&&isCurrentTurn(follow)&&follow.phase!=='reading');break;
     case 'retry':start(9,p.length,stillToReview(r).map(x=>x.id));break;
     case 'new':start(r.list);break;
     case 'return':tab='practice';render();break;
@@ -1577,6 +1684,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('input',e=>{
   if(e.target.id==='studyAnswer'||e.target.id==='answer'){
+    if(follow)stopVoice();
     if(mic)cancelMic(true);
     speakingPlayers.delete(player);
     updateLetterSize(e.target);
@@ -1614,7 +1722,7 @@ document.addEventListener('submit',e=>{
   }
 });
 document.addEventListener('keydown',e=>{
-  if(mic&&e.key==='Escape'){e.preventDefault();cancelMic();return}
+  if((mic||follow)&&e.key==='Escape'){e.preventDefault();stopVoice();return}
   if(e.repeat||e.isComposing||tab!=='practice'||dialog.open)return;
   if(e.key==='Enter'&&$('next')&&e.target===document.body){e.preventDefault();advance()}
   if(e.altKey&&e.code==='KeyR'&&$('answer')){e.preventDefault();play('word')}
